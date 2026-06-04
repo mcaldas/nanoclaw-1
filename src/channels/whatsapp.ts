@@ -16,6 +16,7 @@
  * - Otherwise → QR code (printed to log)
  * Subsequent restarts reuse the saved session automatically.
  */
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 // Named import (not default) — pino's .d.ts under NodeNext resolution
@@ -35,6 +36,9 @@ import {
   makeCacheableSignalKeyStore,
   normalizeMessageContent,
   useMultiFileAuthState,
+  decryptPollVote,
+  jidNormalizedUser,
+  getKeyAuthor,
 } from '@whiskeysockets/baileys';
 import type { GroupMetadata, WAMessageKey, WAMessage, WASocket } from '@whiskeysockets/baileys';
 
@@ -301,6 +305,74 @@ registerChannelAdapter('whatsapp', {
 
     // Sent message cache for retry/re-encrypt requests
     const sentMessageCache = new Map<string, any>();
+    // Poll creation messages (keyed by msg id) — needed to decrypt incoming
+    // encrypted votes (messageSecret lives on the original poll message).
+    const pollMessages = new Map<string, any>();
+
+    /** Decrypt an incoming poll vote into a human-readable line, or null. */
+    function decodePollVote(msg: WAMessage, pollUpdate: any): string | null {
+      try {
+        const creationMsgKey = pollUpdate.pollCreationMessageKey;
+        if (!creationMsgKey?.id) return null;
+        const originalPollMsg = pollMessages.get(creationMsgKey.id);
+        if (!originalPollMsg) return null;
+        const meId = jidNormalizedUser(sock.user?.id || '');
+        const meLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : '';
+        const pollCreatorJid = getKeyAuthor(creationMsgKey, meId);
+        const voterJid = getKeyAuthor(msg.key, meId);
+        const rawSecret = originalPollMsg.messageContextInfo?.messageSecret;
+        const pollEncKey = typeof rawSecret === 'string' ? Buffer.from(rawSecret, 'base64') : rawSecret;
+        if (!pollEncKey) return null;
+        const vote = pollUpdate.vote;
+        const creatorLid = creationMsgKey.remoteJid?.endsWith('@lid')
+          ? jidNormalizedUser(creationMsgKey.remoteJid)
+          : '';
+        const voterLid = msg.key.remoteJid?.endsWith('@lid') ? jidNormalizedUser(msg.key.remoteJid) : '';
+        // WhatsApp may encrypt with phone or LID JIDs — try all combinations.
+        const combos: Array<[string, string]> = [[pollCreatorJid, voterJid]];
+        if (meLid && creationMsgKey.fromMe) combos.push([meLid, voterJid]);
+        if (voterLid) combos.push([pollCreatorJid, voterLid]);
+        if (meLid && creationMsgKey.fromMe && voterLid) combos.push([meLid, voterLid]);
+        if (creatorLid) combos.push([creatorLid, voterJid]);
+        if (creatorLid && voterLid) combos.push([creatorLid, voterLid]);
+        let decrypted: any = null;
+        for (const [cJid, vJid] of combos) {
+          try {
+            decrypted = decryptPollVote(vote, {
+              pollEncKey,
+              pollCreatorJid: cJid,
+              pollMsgId: creationMsgKey.id,
+              voterJid: vJid,
+            });
+            break;
+          } catch {
+            /* try next combo */
+          }
+        }
+        if (!decrypted) return null;
+        const origCreation =
+          originalPollMsg.pollCreationMessageV3 ||
+          originalPollMsg.pollCreationMessage ||
+          originalPollMsg.pollCreationMessageV2;
+        const pollOptions = origCreation?.options || [];
+        const selectedNames = (decrypted.selectedOptions || []).map((hash: any) => {
+          const h = Buffer.isBuffer(hash) ? hash : Buffer.from(hash);
+          const match = pollOptions.find((o: any) =>
+            crypto
+              .createHash('sha256')
+              .update(Buffer.from(o.optionName || ''))
+              .digest()
+              .equals(h),
+          );
+          return match?.optionName || 'Unknown';
+        });
+        const voterName = msg.pushName || voterJid.split('@')[0];
+        const names = selectedNames.length ? selectedNames.join(', ') : '(cleared their vote)';
+        return `📊 Poll vote: ${voterName} voted for ${names} on "${origCreation?.name}"`;
+      } catch {
+        return null;
+      }
+    }
 
     // Group metadata cache with TTL
     const groupMetadataCache = new Map<string, { metadata: GroupMetadata; expiresAt: number }>();
@@ -694,6 +766,27 @@ registerChannelAdapter('whatsapp', {
               content = content.replace(`@${botLidUser}`, `@${ASSISTANT_NAME}`);
             }
 
+            // --- Polls: surface creation + decrypt incoming votes ---
+            const pollCreation =
+              (normalized as any).pollCreationMessageV3 ||
+              (normalized as any).pollCreationMessage ||
+              (normalized as any).pollCreationMessageV2;
+            if (pollCreation && msg.key.id) {
+              pollMessages.set(msg.key.id, msg.message);
+              if (!content) {
+                const opts = (pollCreation.options || []).map((o: any) => o.optionName || '');
+                content = `📊 Poll: ${pollCreation.name}\nOptions: ${opts
+                  .map((o: string, i: number) => `${i + 1}. ${o}`)
+                  .join(', ')}`;
+              }
+            }
+            const pollUpdate = (normalized as any).pollUpdateMessage;
+            if (pollUpdate && !content) {
+              const decoded = decodePollVote(msg, pollUpdate);
+              if (decoded) content = decoded;
+              else continue; // vote we can't decrypt (unknown poll) — skip
+            }
+
             // Download media attachments (images, video, audio, documents)
             const attachments = await downloadInboundMedia(msg, normalized);
 
@@ -857,6 +950,8 @@ registerChannelAdapter('whatsapp', {
                 selectableCount: typeof content.selectableCount === 'number' ? (content.selectableCount as number) : 1,
               },
             });
+            // Keep the creation message so we can decrypt votes on it later.
+            if (sent?.key?.id && sent.message) pollMessages.set(sent.key.id, sent.message);
             return sent?.key?.id ?? undefined;
           } catch (err) {
             log.error('Failed to send poll', { platformId, err });
