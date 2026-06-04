@@ -251,6 +251,30 @@ export function computeIsMention(isGroup: boolean, botMentionedInGroup: boolean)
   return botMentionedInGroup ? true : undefined;
 }
 
+/**
+ * Best-effort plain-text extraction from a (already normalized) WhatsApp
+ * message content. Used to build previews for reply/quoted context and for
+ * the message a reaction targets. Returns '' for media-only / unsupported.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function extractMessageText(normalized: any): string {
+  if (!normalized) return '';
+  return (
+    normalized.conversation ||
+    normalized.extendedTextMessage?.text ||
+    normalized.imageMessage?.caption ||
+    normalized.videoMessage?.caption ||
+    normalized.documentMessage?.caption ||
+    ''
+  );
+}
+
+/** Truncate a string for an inline preview. */
+export function previewText(text: string, max = 80): string {
+  const t = (text || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
 /** Map file extension to Baileys media message type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildMediaMessage(data: Buffer, filename: string, ext: string, caption?: string): any {
@@ -516,6 +540,7 @@ registerChannelAdapter('whatsapp', {
         { key: 'videoMessage', type: 'video', ext: '.mp4' },
         { key: 'audioMessage', type: 'audio', ext: '.ogg' },
         { key: 'documentMessage', type: 'document', ext: '' },
+        { key: 'stickerMessage', type: 'sticker', ext: '.webp' },
       ];
       const results: Array<{ type: string; name: string; localPath: string }> = [];
       for (const { key, type, ext } of mediaTypes) {
@@ -791,8 +816,23 @@ registerChannelAdapter('whatsapp', {
               else continue; // vote we can't decrypt (unknown poll) — skip
             }
 
-            // Download media attachments (images, video, audio, documents)
+            // --- Location: surface shared pins (static + live) as text ---
+            const loc = (normalized as any).locationMessage || (normalized as any).liveLocationMessage;
+            if (loc && typeof loc.degreesLatitude === 'number') {
+              const lat = loc.degreesLatitude;
+              const lon = loc.degreesLongitude;
+              const label = [loc.name, loc.address].filter(Boolean).join(', ');
+              const live = (normalized as any).liveLocationMessage ? ' (live)' : '';
+              const locLine = `📍 Location${live}: ${lat},${lon}${label ? ` — ${label}` : ''} (https://maps.google.com/?q=${lat},${lon})`;
+              content = content ? `${content}\n${locLine}` : locLine;
+            }
+
+            // Download media attachments (images, video, audio, documents, stickers)
             const attachments = await downloadInboundMedia(msg, normalized);
+
+            // A sticker carries no text — give the agent a marker so it isn't
+            // surfaced as a bare image with no context.
+            if (!content && (normalized as any).stickerMessage) content = '[Sticker]';
 
             // Skip empty protocol messages (no text and no attachments)
             if (!content && attachments.length === 0) continue;
@@ -856,6 +896,55 @@ registerChannelAdapter('whatsapp', {
               }
             }
 
+            // --- Reply / quoted context (v1 parity) ---
+            // Surface which message is being answered, and treat a reply to the
+            // bot's OWN message as addressing the bot (so it engages even in
+            // mention-gated groups), mirroring v1's is_reply_to_bot.
+            let replyToBot = false;
+            const ctxInfo =
+              normalized.extendedTextMessage?.contextInfo ||
+              (normalized as any).imageMessage?.contextInfo ||
+              (normalized as any).videoMessage?.contextInfo ||
+              (normalized as any).documentMessage?.contextInfo;
+            if (ctxInfo?.quotedMessage) {
+              const quotedText = extractMessageText(normalizeMessageContent(ctxInfo.quotedMessage));
+              const quotedAuthorRaw: string = ctxInfo.participant || '';
+              const quotedAuthor = quotedAuthorRaw.endsWith('@lid')
+                ? await translateJid(quotedAuthorRaw)
+                : quotedAuthorRaw;
+              replyToBot =
+                !!botPhoneJid &&
+                (quotedAuthor === botPhoneJid || (!!botLidUser && quotedAuthorRaw === `${botLidUser}@lid`));
+              const quotedWho = replyToBot ? ASSISTANT_NAME : quotedAuthor.split('@')[0] || 'someone';
+              const quotedPreview = previewText(quotedText, 100);
+              const quotedLine = `[Replying to ${quotedWho}${quotedPreview ? `: "${quotedPreview}"` : ''}]`;
+              content = content ? `${quotedLine}\n${content}` : quotedLine;
+            }
+
+            // --- Full @-mention list (v1 parity) ---
+            // The agent previously only learned whether IT was mentioned. Collect
+            // every mentioned JID, translate LID→phone, and rewrite cryptic
+            // @<lid> tokens in the text to readable @<phone-handle> so the agent
+            // can identify who was tagged.
+            const mentionedJids: string[] = [];
+            const rawMentions: string[] = [
+              ...(normalized.extendedTextMessage?.contextInfo?.mentionedJid ?? []),
+              ...((normalized as any).imageMessage?.contextInfo?.mentionedJid ?? []),
+              ...((normalized as any).videoMessage?.contextInfo?.mentionedJid ?? []),
+              ...((normalized as any).documentMessage?.contextInfo?.mentionedJid ?? []),
+            ];
+            for (const m of rawMentions) {
+              const translated = m.endsWith('@lid') ? await translateJid(m) : m;
+              mentionedJids.push(translated);
+              if (m.endsWith('@lid')) {
+                const lidUser = m.split('@')[0];
+                const phoneHandle = translated.split('@')[0];
+                if (lidUser && phoneHandle && lidUser !== phoneHandle) {
+                  content = content.split(`@${lidUser}`).join(`@${phoneHandle}`);
+                }
+              }
+            }
+
             // Detect explicit @-mentions of the bot in groups. Detail in
             // isBotMentionedInGroup(); short version is contextInfo.mentionedJid
             // on text + caption-bearing messages, matched against the bot's
@@ -869,8 +958,8 @@ registerChannelAdapter('whatsapp', {
               // platform-confirmed mentions so the router auto-creates an
               // approval-required messaging_group when the chat is unknown,
               // instead of silently dropping. In groups, only an explicit
-              // @-mention counts.
-              isMention: computeIsMention(isGroup, botMentionedInGroup),
+              // @-mention (or a reply to the bot's own message) counts.
+              isMention: computeIsMention(isGroup, botMentionedInGroup || replyToBot),
               isGroup,
               content: {
                 text: content,
@@ -878,6 +967,7 @@ registerChannelAdapter('whatsapp', {
                 senderName: effectiveSenderName,
                 ...(attachments.length > 0 && { attachments }),
                 ...(isVoice && { voice: true }),
+                ...(mentionedJids.length > 0 && { mentions: mentionedJids }),
                 fromMe,
                 isBotMessage,
                 isGroup,
@@ -893,6 +983,57 @@ registerChannelAdapter('whatsapp', {
               err,
               remoteJid: msg.key?.remoteJid,
             });
+          }
+        }
+      });
+
+      // --- Inbound reactions (v1 parity) ---
+      // Surface emoji reactions on the bot's OWN messages to the agent as a
+      // normal inbound message, e.g. `[Vanesa reacted ❤️ to your message: "…"]`.
+      // Reactions on other people's messages are ignored (noise). Unreacts
+      // (empty text) are skipped. isMention is left to the group's engage rules.
+      sock.ev.on('messages.reaction', async (reactions) => {
+        for (const { key, reaction } of reactions) {
+          try {
+            // `key` is the message that was reacted to — only the bot's own.
+            if (!key.fromMe) continue;
+            if (!reaction?.text) continue; // unreact
+            const rawChat = key.remoteJid;
+            if (!rawChat || rawChat === 'status@broadcast') continue;
+            const chatJid = await translateJid(rawChat, key.remoteJidAlt ?? undefined);
+            const isGroup = chatJid.endsWith('@g.us');
+
+            const reactorRaw = reaction.key?.participant || reaction.key?.remoteJid || key.participant || '';
+            const reactorJid = reactorRaw.endsWith('@lid') ? await translateJid(reactorRaw) : reactorRaw;
+            const reactorName = reactorJid.split('@')[0] || 'someone';
+
+            // Preview of the bot message that was reacted to (from the sent cache).
+            const cached = sentMessageCache.get(key.id || '');
+            const original = cached ? extractMessageText(normalizeMessageContent(cached)) : '';
+            const preview = previewText(original, 80);
+            const tail = preview ? ` to your message: "${preview}"` : ' to your message';
+            const text = `[${reactorName} reacted ${reaction.text}${tail}]`;
+
+            const inbound: InboundMessage = {
+              id: `reaction-${key.id ?? Date.now()}`,
+              kind: 'chat',
+              isMention: computeIsMention(isGroup, false),
+              isGroup,
+              content: {
+                text,
+                sender: reactorJid,
+                senderName: reactorName,
+                fromMe: false,
+                isBotMessage: false,
+                isGroup,
+                chatJid,
+              },
+              timestamp: new Date().toISOString(),
+            };
+            setupConfig.onInbound(chatJid, null, inbound);
+            log.info('Reaction on bot message surfaced', { reactorName, emoji: reaction.text });
+          } catch (err) {
+            log.error('Error processing reaction', { err, remoteJid: key?.remoteJid });
           }
         }
       });
