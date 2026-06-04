@@ -7,17 +7,6 @@ description: Show what this NanoClaw instance can do — installed skills, avail
 
 Generate a structured read-only report of what this NanoClaw instance can do.
 
-**Main-channel check:** Only the main channel has `/workspace/project` mounted. Run:
-
-```bash
-test -d /workspace/project && echo "MAIN" || echo "NOT_MAIN"
-```
-
-If `NOT_MAIN`, respond with:
-> This command is available in your main chat only. Send `/capabilities` there to see what I can do.
-
-Then stop — do not generate the report.
-
 ## How to gather the information
 
 Run these commands and compile the results into the report format below.
@@ -45,13 +34,14 @@ Read the allowed tools from your SDK configuration. You always have access to:
 
 The NanoClaw MCP server exposes these tools (via `mcp__nanoclaw__*` prefix):
 - `send_message` — send a message to the user/group
-- `schedule_task` — schedule a recurring or one-time task
-- `list_tasks` — list scheduled tasks
-- `pause_task` — pause a scheduled task
-- `resume_task` — resume a paused task
-- `cancel_task` — cancel and delete a task
-- `update_task` — update an existing task
-- `register_group` — register a new chat/group (main only)
+- `send_file` — send a file/image/video (renders inline by type)
+- `edit_message` — edit a message you sent
+- `add_reaction` — react to a message with an emoji
+- `send_card` — send an interactive card
+- `ask_user_question` — ask the user a multiple-choice question
+- `schedule_task` / `list_tasks` / `pause_task` / `resume_task` / `cancel_task` / `update_task` — scheduling
+- `create_agent` — create a new agent group
+- `install_packages` / `add_mcp_server` — self-modify the container (admin-approved)
 
 ### 4. Container skills (Bash tools)
 
@@ -64,7 +54,7 @@ which agent-browser 2>/dev/null && echo "agent-browser: available" || echo "agen
 ### 5. Group info
 
 ```bash
-ls /workspace/group/CLAUDE.md 2>/dev/null && echo "Group memory: yes" || echo "Group memory: no"
+ls /workspace/agent/CLAUDE.local.md 2>/dev/null && echo "Group memory: yes" || echo "Group memory: no"
 ls /workspace/extra/ 2>/dev/null && echo "Extra mounts: $(ls /workspace/extra/ 2>/dev/null | wc -l | tr -d ' ')" || echo "Extra mounts: none"
 ```
 
@@ -84,7 +74,7 @@ Present the report as a clean, readable message. Example:
 • Core: Bash, Read, Write, Edit, Glob, Grep
 • Web: WebSearch, WebFetch
 • Orchestration: Task, TeamCreate, SendMessage
-• MCP: send_message, schedule_task, list_tasks, pause/resume/cancel/update_task, register_group
+• MCP: send_message, send_file, add_reaction, edit_message, send_card, scheduling
 
 *Container Tools:*
 • agent-browser: ✓
@@ -92,7 +82,6 @@ Present the report as a clean, readable message. Example:
 *System:*
 • Group memory: yes/no
 • Extra mounts: N directories
-• Main channel: yes
 ```
 
 Adapt the output based on what you actually find — don't list things that aren't installed.
