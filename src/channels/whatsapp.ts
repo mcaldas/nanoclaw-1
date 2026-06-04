@@ -46,7 +46,7 @@ import { registerChannelAdapter } from './channel-registry.js';
 import { normalizeOptions, type NormalizedOption } from './ask-question.js';
 import type { ChannelAdapter, ChannelSetup, ConversationInfo, InboundMessage, OutboundMessage } from './adapter.js';
 
-const baileysLogger = pino({ level: 'silent' });
+const baileysLogger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'silent' });
 
 /**
  * Fetch the latest WhatsApp Web version. Baileys' built-in
@@ -567,12 +567,10 @@ registerChannelAdapter('whatsapp', {
                 });
               }, RECONNECT_DELAY_MS);
             });
-          } else {
+          } else if (reason === DisconnectReason.loggedOut) {
+            // GENUINE logout only — clear auth so we don't retry an invalidated
+            // session (a second 401 can trigger WhatsApp's re-link cooldown).
             log.info('WhatsApp logged out');
-            // Delete auth credentials immediately. Keeping stale credentials
-            // causes the next service restart to attempt authentication with an
-            // invalidated session, producing a second 401 that can trigger
-            // WhatsApp's re-link cooldown ("can't link new devices now").
             try {
               fs.rmSync(authDir, { recursive: true, force: true });
               fs.mkdirSync(authDir, { recursive: true });
@@ -582,6 +580,20 @@ registerChannelAdapter('whatsapp', {
             }
             if (rejectFirstOpen) {
               rejectFirstOpen(new Error('WhatsApp logged out'));
+              rejectFirstOpen = undefined;
+              resolveFirstOpen = undefined;
+            }
+          } else {
+            // Not reconnecting but NOT a logout — e.g. graceful shutdown
+            // (shuttingDown=true, reason=undefined). Previously this branch
+            // wiped auth, which destroyed the session on every restart and
+            // forced a re-pair. Preserve auth so the session survives restarts.
+            log.info('WhatsApp connection closed without logout — keeping auth', {
+              reason,
+              shuttingDown,
+            });
+            if (rejectFirstOpen) {
+              rejectFirstOpen(new Error('WhatsApp connection closed'));
               rejectFirstOpen = undefined;
               resolveFirstOpen = undefined;
             }
