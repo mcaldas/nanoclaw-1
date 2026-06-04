@@ -110,6 +110,16 @@ RUN --mount=type=cache,target=/root/.cache/pnpm \
 RUN --mount=type=cache,target=/root/.cache/pnpm \
     pnpm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
+# ---- Node libraries require()-able by skill scripts ---------------------------
+# media-generator runs `node` scripts that `require('@google/genai')`. pnpm -g
+# installs expose CLI bins, not require-able libs, so install into a fixed dir
+# and surface it via NODE_PATH. Pinned; bump deliberately (supply-chain age gate).
+ARG GENAI_VERSION=2.7.0
+RUN --mount=type=cache,target=/root/.cache/pnpm \
+    mkdir -p /opt/node-libs && cd /opt/node-libs && \
+    pnpm init && pnpm add "@google/genai@${GENAI_VERSION}"
+ENV NODE_PATH=/opt/node-libs/node_modules
+
 # ---- ncl CLI wrapper ----------------------------------------------------------
 # Actual script lives in the mounted source at /app/src/cli/ncl.ts.
 RUN printf '#!/bin/sh\nexec bun /app/src/cli/ncl.ts "$@"\n' > /usr/local/bin/ncl && \
