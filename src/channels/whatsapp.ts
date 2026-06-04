@@ -260,6 +260,12 @@ function buildMediaMessage(data: Buffer, filename: string, ext: string, caption?
     return { video: data, caption, mimetype: `video/${ext.slice(1)}` };
   }
   if (audioExts.includes(ext)) {
+    // .ogg/.opus → render as a Push-To-Talk voice note (matches v1 behaviour);
+    // other audio formats send as a normal audio attachment.
+    const isVoice = ext === '.ogg' || ext === '.opus';
+    if (isVoice) {
+      return { audio: data, mimetype: 'audio/ogg; codecs=opus', ptt: true };
+    }
     return { audio: data, mimetype: `audio/${ext.slice(1) === 'mp3' ? 'mpeg' : ext.slice(1)}` };
   }
   // Default: send as document
