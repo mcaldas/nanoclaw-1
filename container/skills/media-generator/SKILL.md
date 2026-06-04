@@ -16,23 +16,21 @@ When the main agent gives you a brief request like "make a picture of a cat", yo
 1. Main agent spawns you as a teammate for media generation
 2. You **enhance the prompt** for the target model (add style, lighting, composition, sound design)
 3. Generate the media using the APIs below
-4. Save the output to `/workspace/group/`
+4. Save the output to `/workspace/agent/`
 5. Report back to the main agent via `SendMessage` with the file path, mime type, and a suggested caption
-6. The **main agent** delivers the media to the user via `send_image` or `send_video` MCP tools — you do NOT send media to the user directly
+6. The **main agent** delivers the media to the user via the `send_file` MCP tool (it renders images/videos inline based on file extension) — you do NOT send media to the user directly
 
 ## API Key
 
-Read the Google AI Studio API key from the file system:
-
-```javascript
-const API_KEY = require('fs').readFileSync('/tmp/.google_api_key', 'utf-8').trim();
-```
-
-Initialize the SDK with:
+The Google AI Studio credential is managed by the **OneCLI gateway** — it's injected at the
+proxy boundary (as the `x-goog-api-key` header) on calls to `generativelanguage.googleapis.com`.
+You never handle the raw key. Pass a placeholder so the SDK can build the request; the gateway
+swaps in the real credential:
 
 ```javascript
 const { GoogleGenAI } = require('@google/genai');
-const ai = new GoogleGenAI({ apiKey: API_KEY });
+// Real key is injected by OneCLI at the proxy; the placeholder just satisfies the SDK.
+const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY || 'onecli-gateway-injected' });
 ```
 
 ---
@@ -55,8 +53,8 @@ Use `@google/genai` SDK (globally installed) with Gemini's native image generati
 const { GoogleGenAI } = require('@google/genai');
 const fs = require('fs');
 
-const API_KEY = fs.readFileSync('/tmp/.google_api_key', 'utf-8').trim();
-const ai = new GoogleGenAI({ apiKey: API_KEY });
+// Real key is injected by the OneCLI gateway at the proxy (x-goog-api-key); placeholder satisfies the SDK.
+const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY || 'onecli-gateway-injected' });
 
 const response = await ai.models.generateContent({
   model: 'gemini-3.1-flash-image-preview',
@@ -72,7 +70,7 @@ for (const part of response.candidates[0].content.parts) {
     const imageData = part.inlineData.data; // base64
     const mimeType = part.inlineData.mimeType; // e.g., 'image/png'
     const ext = mimeType === 'image/jpeg' ? '.jpg' : '.png';
-    const outputPath = `/workspace/group/generated-${Date.now()}${ext}`;
+    const outputPath = `/workspace/agent/generated-${Date.now()}${ext}`;
     fs.writeFileSync(outputPath, Buffer.from(imageData, 'base64'));
     console.log(JSON.stringify({ path: outputPath, mime: mimeType }));
   }
@@ -161,8 +159,8 @@ Use Veo 3 for video generation. Veo 3 generates **video with synchronized audio*
 const { GoogleGenAI } = require('@google/genai');
 const fs = require('fs');
 
-const API_KEY = fs.readFileSync('/tmp/.google_api_key', 'utf-8').trim();
-const ai = new GoogleGenAI({ apiKey: API_KEY });
+// Real key is injected by the OneCLI gateway at the proxy (x-goog-api-key); placeholder satisfies the SDK.
+const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY || 'onecli-gateway-injected' });
 
 // Start video generation — Veo 3 generates synchronized audio by default (AAC stereo)
 let operation = await ai.models.generateVideos({
@@ -196,7 +194,7 @@ if (operation.response?.generatedVideos?.length > 0) {
   const resp = await fetch(downloadUrl);
   if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
   const buffer = Buffer.from(await resp.arrayBuffer());
-  const outputPath = `/workspace/group/generated-${Date.now()}.mp4`;
+  const outputPath = `/workspace/agent/generated-${Date.now()}.mp4`;
   fs.writeFileSync(outputPath, buffer);
   console.log(JSON.stringify({ path: outputPath, mime: 'video/mp4' }));
 }
@@ -207,7 +205,7 @@ if (operation.response?.generatedVideos?.length > 0) {
 Animate a starting image into a video. Pass the image directly to `generateVideos`:
 
 ```javascript
-const imageBuffer = fs.readFileSync('/workspace/group/input.png');
+const imageBuffer = fs.readFileSync('/workspace/agent/input.png');
 
 let operation = await ai.models.generateVideos({
   model: 'veo-3.0-generate-001',
@@ -349,12 +347,12 @@ Video generating... 30s elapsed
 **After generating media**, report the result to the main agent (NOT to the user):
 ```
 Generated [image/video]:
-- Path: /workspace/group/generated-1234567890.png
+- Path: /workspace/agent/generated-1234567890.png
 - MIME: image/png
 - Suggested caption: [describe what was generated]
 ```
 
-The main agent will then use `send_image` or `send_video` to deliver it to the user.
+The main agent will then use `send_file` to deliver it to the user (images/videos render inline by extension).
 
 ## Error Handling
 
