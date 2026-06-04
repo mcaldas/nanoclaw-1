@@ -46,6 +46,7 @@ import { isSafeAttachmentName } from '../attachment-safety.js';
 import { ASSISTANT_HAS_OWN_NUMBER, ASSISTANT_NAME, DATA_DIR } from '../config.js';
 import { readEnvFile } from '../env.js';
 import { log } from '../log.js';
+import { transcribeAndIdentify } from '../voice-transcribe.js';
 import { registerChannelAdapter } from './channel-registry.js';
 import { normalizeOptions, type NormalizedOption } from './ask-question.js';
 import type { ChannelAdapter, ChannelSetup, ConversationInfo, InboundMessage, OutboundMessage } from './adapter.js';
@@ -799,6 +800,25 @@ registerChannelAdapter('whatsapp', {
               ? await translateJid(rawSender, msg.key.participantAlt)
               : rawSender;
             const senderName = msg.pushName || sender.split('@')[0];
+
+            // --- Incoming voice: "hear" the note → transcript + identified speaker ---
+            let effectiveSenderName = senderName;
+            let isVoice = false;
+            const audioAtt = attachments.find((a) => a.type === 'audio');
+            if (audioAtt && !content) {
+              try {
+                const audioBuf = fs.readFileSync(path.join(DATA_DIR, 'attachments', audioAtt.name));
+                const heard = await transcribeAndIdentify(audioBuf, senderName, sender);
+                if (heard) {
+                  content = heard.transcript;
+                  effectiveSenderName = heard.speaker || senderName;
+                  isVoice = true;
+                  log.info('Voice note transcribed', { speaker: effectiveSenderName, chars: content.length });
+                }
+              } catch (err) {
+                log.warn('Voice transcription failed', { err });
+              }
+            }
             const fromMe = msg.key.fromMe || false;
             // Filter bot's own messages to prevent echo loops.
             // In self-chat (user messaging their own number), all messages have
@@ -852,8 +872,9 @@ registerChannelAdapter('whatsapp', {
               content: {
                 text: content,
                 sender,
-                senderName,
+                senderName: effectiveSenderName,
                 ...(attachments.length > 0 && { attachments }),
+                ...(isVoice && { voice: true }),
                 fromMe,
                 isBotMessage,
                 isGroup,
