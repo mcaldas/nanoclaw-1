@@ -84,6 +84,34 @@ Effort: ~1 day (OAuth + new tools).
 **0 → 1 → 2** first (foundation + quick wins + heavy-use media). Then **3 (voice)**, **4 (polls)**,
 **5 (shopping)** by priority. Rough total: a few focused sessions.
 
+## ⚠️ Migration bug found: stale skill copies shadow canonical skills
+
+The migration **copied v1-era skill dirs into every group's
+`data/v2-sessions/<group>/.claude-shared/skills/`** as real directories instead of symlinks to
+`/app/skills` (the live `container/skills/`). Result: every agent ran **stale copies**, so edits
+to `container/skills/*` had no effect, and v1-isms (`/tmp/.google_api_key`, `/workspace/project`,
+`react_to_message`) persisted. Newer v2-only skills were correctly symlinked; the 9 migrated ones
+were not.
+
+**Fix applied (2026-06-04):** converted all 44 copied skill dirs (9 skills × 5 groups) to symlinks
+→ `/app/skills/<name>`; originals backed up to `data/.migration-skill-copies-backup/`. Now all
+agents use canonical skills + the v2 fixes.
+
+**Upstream follow-up:** `migrate-v2.sh` should symlink (not copy) skills, and/or container-runner's
+`syncSkillSymlinks` should replace stale non-symlink skill dirs.
+
+## Self-test harness (cli channel)
+
+A `cli/local` messaging group is wired to the `main` agent. `scripts/_clitest.py "<prompt>"` sends a
+prompt through the **real OneCLI-wired pipeline** (use `to`+`reply_to`=cli/local to keep replies off
+WhatsApp) — used to verify media-gen end-to-end (Gemini 200 via OneCLI, image delivered). Unlike
+`claw` (which uses `.env`), this exercises the actual OneCLI injection path.
+
+## Verified (2026-06-04)
+
+- **media-generator: WORKING** — Gemini 3.1 image generated; OneCLI injected `x-goog-api-key`
+  (`status=200 injections_applied=1`); delivered via `send_file` (fileCount=1).
+
 ## Status legend (current)
 ✅ working: agent-browser, pdf-reader, capabilities, slack-formatting(unused)
 ⚠️ easy fix: reactions, status
