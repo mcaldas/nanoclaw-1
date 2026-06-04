@@ -5,7 +5,7 @@ description: React to WhatsApp messages with emoji. Use when the user asks you t
 
 # Reactions
 
-React to messages with emoji using the `mcp__nanoclaw__react_to_message` tool.
+React to messages with emoji using the `mcp__nanoclaw__add_reaction` tool.
 
 ## When to use
 
@@ -15,38 +15,23 @@ React to messages with emoji using the `mcp__nanoclaw__react_to_message` tool.
 
 ## How to use
 
-### React to the latest message
+`add_reaction` takes the **numeric message id** (the `#N` shown next to each incoming
+message in your context) and the **emoji character** itself:
 
 ```
-mcp__nanoclaw__react_to_message(emoji: "👍")
+mcp__nanoclaw__add_reaction(messageId: 42, emoji: "👍")
 ```
 
-Omitting `message_id` reacts to the most recent message in the chat.
-
-### React to a specific message
-
-```
-mcp__nanoclaw__react_to_message(emoji: "❤️", message_id: "3EB0F4C9E7...")
-```
-
-Pass a `message_id` to react to a specific message. You can find message IDs by querying the messages database:
-
-```bash
-sqlite3 /workspace/project/store/messages.db "
-  SELECT id, sender_name, substr(content, 1, 80), timestamp
-  FROM messages
-  WHERE chat_jid = '<chat_jid>'
-  ORDER BY timestamp DESC
-  LIMIT 5;
-"
-```
+- `messageId` — the numeric id of the message you're reacting to (required). It's the
+  `#N` shown with each incoming message, not the long WhatsApp id.
+- `emoji` — the literal emoji character (`👍`, `❤️`, `🔥`), not a name.
 
 ### Remove a reaction
 
 Send an empty string to remove your reaction:
 
 ```
-mcp__nanoclaw__react_to_message(emoji: "")
+mcp__nanoclaw__add_reaction(messageId: 42, emoji: "")
 ```
 
 ## Common emoji

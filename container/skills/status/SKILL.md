@@ -7,17 +7,6 @@ description: Quick read-only health check — session context, workspace mounts,
 
 Generate a quick read-only status report of the current agent environment.
 
-**Main-channel check:** Only the main channel has `/workspace/project` mounted. Run:
-
-```bash
-test -d /workspace/project && echo "MAIN" || echo "NOT_MAIN"
-```
-
-If `NOT_MAIN`, respond with:
-> This command is available in your main chat only. Send `/status` there to check system status.
-
-Then stop — do not generate the report.
-
 ## How to gather the information
 
 Run the checks below and compile results into the report format.
@@ -26,8 +15,7 @@ Run the checks below and compile results into the report format.
 
 ```bash
 echo "Timestamp: $(date)"
-echo "Working dir: $(pwd)"
-echo "Channel: main"
+echo "Working dir: $(pwd)"   # /workspace/agent
 ```
 
 ### 2. Workspace and mount visibility
@@ -35,12 +23,12 @@ echo "Channel: main"
 ```bash
 echo "=== Workspace ==="
 ls /workspace/ 2>/dev/null
-echo "=== Group folder ==="
-ls /workspace/group/ 2>/dev/null | head -20
-echo "=== Extra mounts ==="
+echo "=== Agent folder ==="
+ls /workspace/agent/ 2>/dev/null | head -20
+echo "=== Extra mounts (additionalMounts land here) ==="
 ls /workspace/extra/ 2>/dev/null || echo "none"
-echo "=== IPC ==="
-ls /workspace/ipc/ 2>/dev/null
+echo "=== Global (shared, read-only) ==="
+ls /workspace/global/ 2>/dev/null || echo "none"
 ```
 
 ### 3. Tool availability
@@ -50,7 +38,9 @@ Confirm which tool families are available to you:
 - **Core:** Bash, Read, Write, Edit, Glob, Grep
 - **Web:** WebSearch, WebFetch
 - **Orchestration:** Task, TaskOutput, TaskStop, TeamCreate, TeamDelete, SendMessage
-- **MCP:** mcp__nanoclaw__* (send_message, schedule_task, list_tasks, pause_task, resume_task, cancel_task, update_task, register_group)
+- **MCP (`mcp__nanoclaw__*`):** send_message, send_file, edit_message, add_reaction,
+  send_card, ask_user_question, schedule_task, list_tasks, pause_task, resume_task,
+  cancel_task, update_task, create_agent, install_packages, add_mcp_server
 
 ### 4. Container utilities
 
@@ -62,13 +52,7 @@ claude --version 2>/dev/null
 
 ### 5. Task snapshot
 
-Use the MCP tool to list tasks:
-
-```
-Call mcp__nanoclaw__list_tasks to get scheduled tasks.
-```
-
-If no tasks exist, report "No scheduled tasks."
+Call `mcp__nanoclaw__list_tasks` to get scheduled tasks. If none exist, report "No scheduled tasks."
 
 ## Report format
 
@@ -78,14 +62,13 @@ Present as a clean, readable message:
 🔍 *NanoClaw Status*
 
 *Session:*
-• Channel: main
-• Time: 2026-03-14 09:30 UTC
-• Working dir: /workspace/group
+• Time: 2026-06-04 09:30 UTC
+• Working dir: /workspace/agent
 
 *Workspace:*
-• Group folder: ✓ (N files)
+• Agent folder: ✓ (N files)
 • Extra mounts: none / N directories
-• IPC: ✓ (messages, tasks, input)
+• Global: ✓ / none
 
 *Tools:*
 • Core: ✓  Web: ✓  Orchestration: ✓  MCP: ✓
