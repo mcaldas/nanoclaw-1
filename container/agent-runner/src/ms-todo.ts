@@ -186,3 +186,56 @@ export async function completeTask(taskId: string, listName?: string): Promise<T
     status: 'completed',
   })) as TodoTask;
 }
+
+/** Reopen a completed task (status → notStarted). */
+export async function uncompleteTask(taskId: string, listName?: string): Promise<TodoTask> {
+  const listId = await getListId(listName);
+  return (await graphRequest('PATCH', `/me/todo/lists/${listId}/tasks/${taskId}`, {
+    status: 'notStarted',
+  })) as TodoTask;
+}
+
+/** Permanently delete a task. */
+export async function deleteTask(taskId: string, listName?: string): Promise<void> {
+  const listId = await getListId(listName);
+  await graphRequest('DELETE', `/me/todo/lists/${listId}/tasks/${taskId}`);
+}
+
+// ── List lifecycle ──────────────────────────────────────────
+
+/** Enumerate all To Do lists (id + display name). */
+export async function getLists(): Promise<Array<{ id: string; displayName: string }>> {
+  const data = (await graphRequest('GET', '/me/todo/lists')) as TaskListResponse;
+  return data.value;
+}
+
+/** Create a new list. Returns the created list. */
+export async function createList(displayName: string): Promise<{ id: string; displayName: string }> {
+  const created = (await graphRequest('POST', '/me/todo/lists', { displayName })) as {
+    id: string;
+    displayName: string;
+  };
+  resolvedListIdByName.set(displayName.toLowerCase(), created.id);
+  return created;
+}
+
+/** Rename an existing list (looked up by current name). */
+export async function renameList(
+  listName: string,
+  newName: string,
+): Promise<{ id: string; displayName: string }> {
+  const listId = await getListId(listName);
+  const updated = (await graphRequest('PATCH', `/me/todo/lists/${listId}`, {
+    displayName: newName,
+  })) as { id: string; displayName: string };
+  resolvedListIdByName.delete(listName.toLowerCase());
+  resolvedListIdByName.set(newName.toLowerCase(), listId);
+  return updated;
+}
+
+/** Delete a list (looked up by name). Destructive — removes all its tasks. */
+export async function deleteList(listName: string): Promise<void> {
+  const listId = await getListId(listName);
+  await graphRequest('DELETE', `/me/todo/lists/${listId}`);
+  resolvedListIdByName.delete(listName.toLowerCase());
+}
