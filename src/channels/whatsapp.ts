@@ -847,6 +847,23 @@ registerChannelAdapter('whatsapp', {
           return;
         }
 
+        // Poll → native WhatsApp poll
+        if (content.operation === 'poll' && content.question && Array.isArray(content.options)) {
+          try {
+            const sent = await sock.sendMessage(platformId, {
+              poll: {
+                name: content.question as string,
+                values: content.options as string[],
+                selectableCount: typeof content.selectableCount === 'number' ? (content.selectableCount as number) : 1,
+              },
+            });
+            return sent?.key?.id ?? undefined;
+          } catch (err) {
+            log.error('Failed to send poll', { platformId, err });
+            return undefined;
+          }
+        }
+
         // Normal message (with optional file attachments)
         const text = (content.markdown as string) || (content.text as string);
         const hasFiles = message.files && message.files.length > 0;

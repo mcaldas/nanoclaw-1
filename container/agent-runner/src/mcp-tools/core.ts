@@ -131,6 +131,49 @@ export const sendMessage: McpToolDefinition = {
   },
 };
 
+export const sendPoll: McpToolDefinition = {
+  tool: {
+    name: 'send_poll',
+    description:
+      'Send a WhatsApp poll to a named destination (for group decisions/preferences). 2–12 options.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        to: { type: 'string', description: 'Destination name. Optional if you have only one destination.' },
+        question: { type: 'string', description: 'The poll question' },
+        options: { type: 'array', items: { type: 'string' }, description: '2–12 answer options' },
+        selectable_count: {
+          type: 'integer',
+          description: 'Max options a voter can pick. 1 = single choice (default), 0 = unlimited.',
+        },
+      },
+      required: ['question', 'options'],
+    },
+  },
+  async handler(args) {
+    const question = args.question as string;
+    const options = args.options as string[];
+    if (!question) return err('question is required');
+    if (!Array.isArray(options) || options.length < 2) return err('at least 2 options are required');
+    if (options.length > 12) return err('at most 12 options are allowed');
+    const routing = resolveRouting(args.to as string | undefined);
+    if ('error' in routing) return err(routing.error);
+    const selectableCount = args.selectable_count === undefined ? 1 : Number(args.selectable_count);
+    const id = generateId();
+    const seq = writeMessageOut({
+      id,
+      in_reply_to: getCurrentInReplyTo(),
+      kind: 'chat',
+      platform_id: routing.platform_id,
+      channel_type: routing.channel_type,
+      thread_id: routing.thread_id,
+      content: JSON.stringify({ operation: 'poll', question, options, selectableCount }),
+    });
+    log(`send_poll: #${seq} → ${routing.resolvedName} (${options.length} options)`);
+    return ok(`Poll sent to ${routing.resolvedName} (id: ${seq})`);
+  },
+};
+
 export const sendFile: McpToolDefinition = {
   tool: {
     name: 'send_file',
@@ -260,4 +303,4 @@ export const addReaction: McpToolDefinition = {
   },
 };
 
-registerTools([sendMessage, sendFile, editMessage, addReaction]);
+registerTools([sendMessage, sendPoll, sendFile, editMessage, addReaction]);
