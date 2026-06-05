@@ -124,14 +124,11 @@ export async function transcribeAndIdentify(
   };
 
   try {
-    const res = await fetch(
-      `${cfg.endpoint}/openai/deployments/${MODEL}/chat/completions?api-version=${API_VERSION}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'api-key': cfg.apiKey },
-        body: JSON.stringify(body),
-      },
-    );
+    const res = await fetch(`${cfg.endpoint}/openai/deployments/${MODEL}/chat/completions?api-version=${API_VERSION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'api-key': cfg.apiKey },
+      body: JSON.stringify(body),
+    });
     if (!res.ok) {
       log.warn('Voice: transcription API error', { status: res.status, text: await res.text() });
       return null;
