@@ -88,15 +88,13 @@ const analyzeVideo: McpToolDefinition = {
       let videoPart;
 
       if (isUrl) {
-        // Gemini's server-side URL ingestion (incl. YouTube) is NOT enabled for
-        // this API key — Google silently DROPS the fileData.fileUri part, the
-        // prompt arrives as text-only, and the model hallucinates. Confirmed via
-        // usageMetadata (promptTokenCount=4, TEXT modality only). So we refuse
-        // URLs rather than confabulate. yt-dlp downloads them to a local file,
-        // which the (working) inline path below then analyzes.
-        return err(
-          'Analyzing a URL/YouTube link directly is not supported here (the model cannot fetch the URL). Download the video to a local file first, then call analyze_video with that path.',
-        );
+        // YouTube / http(s) URL → bare fileData.fileUri (NO mimeType; Google
+        // resolves the URI server-side). This works for normal public videos.
+        // Some videos are silently dropped by Google (age-restricted, private,
+        // region-locked, or very old/low-res like the 2005 "Me at the zoo") —
+        // the part vanishes and the model would hallucinate. We detect that
+        // below by checking the response has a VIDEO modality before trusting it.
+        videoPart = { fileData: { fileUri: urlOrPath } };
       } else {
         if (!fs.existsSync(urlOrPath)) return err(`File not found: ${urlOrPath}`);
         const mime = mimeFor(urlOrPath);
@@ -123,6 +121,18 @@ const analyzeVideo: McpToolDefinition = {
         model,
         contents: createUserContent([videoPart, question]),
       });
+
+      // Anti-hallucination guard: confirm the video actually reached the model.
+      // When Google can't access a URL it silently drops the part and the prompt
+      // arrives text-only — the model then confabulates. Refuse unless a VIDEO
+      // modality is present in the prompt token breakdown.
+      const details = response.usageMetadata?.promptTokensDetails ?? [];
+      const sawVideo = details.some((d) => String(d.modality).toUpperCase() === 'VIDEO');
+      if (!sawVideo) {
+        return err(
+          'Gemini could not access this video, so no analysis was possible (the URL may be age-restricted, private, region-locked, or an unsupported/old format). Try a different link, or download the file and pass a local path — I will NOT guess at the contents.',
+        );
+      }
 
       const text = response.text;
       if (!text) return err('Gemini returned no text for this video.');
