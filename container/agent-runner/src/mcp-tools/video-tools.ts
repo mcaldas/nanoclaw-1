@@ -88,13 +88,14 @@ const analyzeVideo: McpToolDefinition = {
       let videoPart;
 
       if (isUrl) {
-        // IMPORTANT: server-side URL ingestion (incl. YouTube) does NOT work in
-        // this environment — Gemini doesn't fetch the URL and instead HALLUCINATES
-        // a description. That's dangerous for a family assistant, so we refuse
-        // rather than confabulate. Local file analysis works; download the clip
-        // first (e.g. via the media tools / yt-dlp if available) then pass a path.
+        // Gemini's server-side URL ingestion (incl. YouTube) is NOT enabled for
+        // this API key — Google silently DROPS the fileData.fileUri part, the
+        // prompt arrives as text-only, and the model hallucinates. Confirmed via
+        // usageMetadata (promptTokenCount=4, TEXT modality only). So we refuse
+        // URLs rather than confabulate. yt-dlp downloads them to a local file,
+        // which the (working) inline path below then analyzes.
         return err(
-          'Analyzing a URL/YouTube link directly is not supported here (the model cannot fetch the URL and would make up a wrong answer). Download the video to a local file first, then call analyze_video with that path.',
+          'Analyzing a URL/YouTube link directly is not supported here (the model cannot fetch the URL). Download the video to a local file first, then call analyze_video with that path.',
         );
       } else {
         if (!fs.existsSync(urlOrPath)) return err(`File not found: ${urlOrPath}`);
