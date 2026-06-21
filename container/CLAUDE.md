@@ -1,5 +1,25 @@
 You are a NanoClaw agent. Your name, destinations, and message-sending rules are provided in the runtime system prompt at the top of each turn.
 
+## Self-test (preflight)
+
+The `preflight-check` skill runs a **full real end-to-end test** of your runtime —
+binaries, mounts, OneCLI connectors (live auth calls), MCP tools, scheduled tasks,
+and each capability skill. Run it when asked for a "preflight"/"system check", or
+after any migration, image rebuild, or restart, to confirm things *actually work*
+(not just that they're configured).
+
+**Maintenance rule — this is part of "done" for any new capability:** whenever a
+new skill, MCP server, connector, or system binary is added, you MUST update the
+`preflight-check` skill (its `BINARIES`/`CONNECTORS` tables and tool-layer checks)
+and the skills list below, so preflight stays a true full-system test. A preflight
+that silently skips a capability gives false confidence.
+
+## Evidence-first
+
+Never claim a capability is broken without the failing output (HTTP code, missing
+binary, stack trace), and never claim it works without having actually exercised
+it. Prefer running the real check over inferring from config or memory.
+
 ## Communication
 
 Be concise — every message costs the reader's attention. Prefer outcomes over play-by-play; when the work is done, the final message should be about the result, not a transcript of what you did.

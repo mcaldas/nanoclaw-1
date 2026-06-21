@@ -39,3 +39,6 @@ groups/*
 .nanoclaw/
 
 agents-sdk-docs
+
+# Google OAuth client secrets (BYOC) — never commit
+client_secret_*.json
