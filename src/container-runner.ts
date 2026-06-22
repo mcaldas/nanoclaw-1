@@ -299,6 +299,19 @@ function buildMounts(
     mounts.push({ hostPath: globalDir, containerPath: '/workspace/global', readonly: true });
   }
 
+  // Inbound media attachments — channel adapters (e.g. WhatsApp) download
+  // images/video/audio into DATA_DIR/attachments and reference them to the
+  // agent as `attachments/<name>` → `/workspace/attachments/<name>`. Without
+  // this mount that path doesn't exist in the container, so the agent can't
+  // open inbound media (e.g. analyze_video on a WhatsApp video failed with
+  // "file not found"). RO — the agent only reads inbound media.
+  // Note: this dir is global (not per-session), so any agent can read any
+  // downloaded attachment by name. Acceptable for a single-household install;
+  // revisit with per-session scoping if stricter isolation is needed.
+  const attachmentsDir = path.join(DATA_DIR, 'attachments');
+  fs.mkdirSync(attachmentsDir, { recursive: true });
+  mounts.push({ hostPath: attachmentsDir, containerPath: '/workspace/attachments', readonly: true });
+
   // Shared CLAUDE.md — read-only, imported by the composed entry point via
   // the `.claude-shared.md` symlink inside the group dir.
   const sharedClaudeMd = path.join(process.cwd(), 'container', 'CLAUDE.md');
