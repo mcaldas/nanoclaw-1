@@ -48,6 +48,26 @@ export function formatLocalTime(utcIso: string, timezone: string): string {
   });
 }
 
+/**
+ * Current wall-clock time in the given zone, including weekday. Injected fresh
+ * into the per-turn context header so the agent always knows the current day
+ * AND hour — not just the timezone name. Without this the agent only had a
+ * (possibly stale) date from the SDK and no current time, so it confused days
+ * and hours (especially on resumed sessions and scheduled-task turns).
+ */
+export function nowInZone(timezone: string): string {
+  return new Date().toLocaleString('en-US', {
+    timeZone: resolveTimezone(timezone),
+    weekday: 'long',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
 function resolveContainerTimezone(): string {
   const candidates = [process.env.TZ, Intl.DateTimeFormat().resolvedOptions().timeZone];
   for (const tz of candidates) {

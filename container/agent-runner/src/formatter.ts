@@ -1,6 +1,6 @@
 import { findByRouting } from './destinations.js';
 import type { MessageInRow } from './db/messages-in.js';
-import { TIMEZONE, formatLocalTime } from './timezone.js';
+import { TIMEZONE, formatLocalTime, nowInZone } from './timezone.js';
 
 /**
  * Command categories for messages starting with '/'.
@@ -127,7 +127,7 @@ export function extractRouting(messages: MessageInRow[]): RoutingContext {
  * Strips routing fields — the agent never sees platform_id, channel_type, thread_id.
  */
 export function formatMessages(messages: MessageInRow[]): string {
-  const header = `<context timezone="${escapeXml(TIMEZONE)}" />\n`;
+  const header = `<context timezone="${escapeXml(TIMEZONE)}" current_time="${escapeXml(nowInZone(TIMEZONE))}" />\n`;
   if (messages.length === 0) return header;
 
   // Group by kind
